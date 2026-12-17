@@ -1,0 +1,10 @@
+{
+  "name": "UrbanEye AI - Intelligent Civic Issue Reporting & Monitoring",
+  "description": "Smart CivicTech platform for citizen complaint reporting and municipal authority prioritization in Hyderabad, powered by Gemini multimodal vision AI.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

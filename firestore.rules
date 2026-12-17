@@ -1,0 +1,799 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Hardened Global Helper Functions
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admin role is strictly derived from the trusted /admins registry document.
+    // Never grant admin access from email strings or client claims alone.
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Verified Municipal Field Officer role derived strictly from /officers registry.
+    function isOfficer() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/officers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/officers/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/officers/$(request.auth.uid)).data.emailVerified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'pothole_roads',
+        'garbage_sanitation',
+        'broken_streetlights',
+        'water_leakage',
+        'blocked_drainage',
+        'other'
+      ];
+    }
+
+    function isValidStatus(st) {
+      return st in ['Submitted', 'Under Review', 'Assigned', 'In Progress', 'Resolved'];
+    }
+
+    function isValidDepartment(dept) {
+      return dept in [
+        'Roads and Engineering',
+        'Sanitation and Solid Waste Management',
+        'Streetlights and Electrical',
+        'Water Supply',
+        'Drainage and Sewerage',
+        'Other Civic Services'
+      ];
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserCreate(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role'])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'role', 'wardZone',
+          'department', 'designation', 'avatarUrl', 'isGoogleUser', 'phone', 'createdAt'
+        ])
+        && data.id == userId
+        && data.id == request.auth.uid
+        && data.role == 'citizen'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() <= 128
+        && (!('wardZone' in data) || (data.wardZone is string && data.wardZone.size() <= 128))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 128))
+        && (!('designation' in data) || (data.designation is string && data.designation.size() <= 128))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 512))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('isGoogleUser' in data) || data.isGoogleUser is bool)
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    function isValidUserUpdate(data) {
+      return data.id == existing().id
+        && data.email == existing().email
+        && data.role == existing().role
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!('wardZone' in data) || (data.wardZone is string && data.wardZone.size() <= 128))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 512))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30));
+    }
+
+    function isValidOfficerCreate(data, officerId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'emailVerified', 'name', 'department',
+          'designation', 'active', 'registeredBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'emailVerified', 'name', 'department',
+          'designation', 'wardZone', 'phone', 'active',
+          'registeredBy', 'registeredByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == officerId
+        && data.emailVerified == true
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidDepartment(data.department)
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 128
+        && (!('wardZone' in data) || (data.wardZone is string && data.wardZone.size() <= 150))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.active is bool
+        && data.registeredBy is string && data.registeredBy.size() >= 1 && data.registeredBy.size() <= 128
+        && (!('registeredByUid' in data) || (data.registeredByUid is string && data.registeredByUid.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidOfficerUpdate(data) {
+      return data.uid == existing().uid
+        && data.email == existing().email
+        && data.createdAt == existing().createdAt
+        && data.emailVerified == true
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidDepartment(data.department)
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 128
+        && (!('wardZone' in data) || (data.wardZone is string && data.wardZone.size() <= 150))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.active is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidComplaintCreate(data, complaintId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'description', 'imageUrl',
+          'location', 'aiAnalysis', 'priorityScore', 'status',
+          'statusHistory', 'citizenId', 'citizenName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'description', 'aiSummary',
+          'multilingualSummaries', 'imageUrl', 'location', 'aiAnalysis',
+          'priorityScore', 'status', 'statusHistory', 'citizenId',
+          'citizenName', 'citizenEmail', 'citizenPhone',
+          'createdAt', 'updatedAt', 'isSampleData'
+        ])
+        && data.id == complaintId
+        && data.citizenId == request.auth.uid
+        && data.status == 'Submitted'
+        && (!('isSampleData' in data) || data.isSampleData == false)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() <= 2000
+        && (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 1000))
+        && (!('multilingualSummaries' in data) || data.multilingualSummaries is map)
+        && data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 1024 && !data.imageUrl.matches('^data:.*')
+        && data.location is map
+        && data.location.keys().hasAll(['lat', 'lng', 'address', 'wardZone'])
+        && data.location.lat is number && data.location.lng is number
+        && data.location.address is string && data.location.address.size() >= 1 && data.location.address.size() <= 300
+        && data.location.wardZone is string && data.location.wardZone.size() >= 1 && data.location.wardZone.size() <= 150
+        && data.aiAnalysis is map
+        && data.priorityScore is map
+        && data.statusHistory is list && data.statusHistory.size() == 1
+        && data.statusHistory[0] is map && data.statusHistory[0].status == 'Submitted'
+        && data.citizenName is string && data.citizenName.size() >= 1 && data.citizenName.size() <= 128
+        && (!('citizenEmail' in data) || (data.citizenEmail is string && data.citizenEmail.size() <= 128))
+        && (!('citizenPhone' in data) || (data.citizenPhone is string && data.citizenPhone.size() <= 30))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidResolutionDetails(details) {
+      return details is map
+        && details.keys().hasAll(['notes', 'resolvedBy', 'resolvedByUid', 'resolvedAt'])
+        && details.keys().hasOnly(['notes', 'photoUrl', 'resolvedBy', 'resolvedByUid', 'resolvedAt'])
+        && details.notes is string && details.notes.size() >= 5 && details.notes.size() <= 1000
+        && (!('photoUrl' in details) || (details.photoUrl is string && details.photoUrl.size() > 0 && details.photoUrl.size() <= 1024 && !details.photoUrl.matches('^data:.*')))
+        && details.resolvedBy is string && details.resolvedBy.size() >= 1 && details.resolvedBy.size() <= 128
+        && details.resolvedByUid is string && details.resolvedByUid.size() >= 1 && details.resolvedByUid.size() <= 128
+        && details.resolvedAt is string && details.resolvedAt.size() <= 64;
+    }
+
+    function isValidComplaintUpdate(data) {
+      return data.id == existing().id
+        && data.citizenId == existing().citizenId
+        && data.createdAt == existing().createdAt
+        && data.imageUrl == existing().imageUrl
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() <= 2000
+        && isValidStatus(data.status)
+        && data.statusHistory is list && data.statusHistory.size() >= 1 && data.statusHistory.size() <= 100
+        && data.priorityScore is map
+        && (!('assignedOfficer' in data) || data.assignedOfficer is map)
+        && (!('resolutionDetails' in data) || isValidResolutionDetails(data.resolutionDetails))
+        && (!('priorityOverride' in data) || (
+          data.priorityOverride is map
+          && data.priorityOverride.overridden is bool
+          && data.priorityOverride.newPriority in ['Low', 'Medium', 'High', 'Critical']
+          && data.priorityOverride.reason is string
+          && data.priorityOverride.reason.size() >= 5
+          && data.priorityOverride.reason.size() <= 1000
+          && data.priorityOverride.overriddenBy is string
+          && data.priorityOverride.overriddenBy.size() >= 1
+        ))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidStatusHistory(data) {
+      return data.keys().hasAll(['status', 'timestamp', 'updatedBy'])
+        && data.keys().hasOnly([
+          'status', 'timestamp', 'updatedBy', 'notes',
+          'photoUrl', 'department', 'assignedOfficerName', 'actionType'
+        ])
+        && isValidStatus(data.status)
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1024 && !data.photoUrl.matches('^data:.*')))
+        && (!('department' in data) || (data.department is string && data.department.size() <= 150))
+        && (!('assignedOfficerName' in data) || (data.assignedOfficerName is string && data.assignedOfficerName.size() <= 128))
+        && (!('actionType' in data) || (data.actionType in ['submission', 'status_change', 'assignment', 'priority_override']));
+    }
+
+    function isValidGeoIndexCreate(data, complaintId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'status', 'lat', 'lng', 'address', 'wardZone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'status', 'lat', 'lng', 'address', 'wardZone', 'createdAt', 'updatedAt'])
+        && data.id == complaintId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && isValidCategory(data.category)
+        && data.status == 'Submitted'
+        && data.lat is number && data.lng is number
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 300
+        && data.wardZone is string && data.wardZone.size() >= 1 && data.wardZone.size() <= 150
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidGeoIndexUpdate(data) {
+      return data.id == existing().id
+        && data.createdAt == existing().createdAt
+        && data.category == existing().category
+        && data.lat is number && data.lng is number
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 300
+        && data.wardZone is string && data.wardZone.size() >= 1 && data.wardZone.size() <= 150
+        && isValidStatus(data.status)
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidNotificationType(t) {
+      return t in ['submission', 'verification', 'assignment', 'progress', 'resolution'];
+    }
+
+    function isValidNotificationCreate(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'recipientId', 'complaintId', 'type',
+          'title', 'message', 'status', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'recipientId', 'complaintId', 'type',
+          'title', 'message', 'status', 'read', 'createdAt'
+        ])
+        && data.id == notificationId
+        && data.recipientId is string && data.recipientId.size() >= 1 && data.recipientId.size() <= 128
+        && isValidId(data.complaintId)
+        && isValidNotificationType(data.type)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && isValidStatus(data.status)
+        && data.read is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidNotificationUpdate(data) {
+      return data.id == existing().id
+        && data.recipientId == existing().recipientId
+        && data.complaintId == existing().complaintId
+        && data.type == existing().type
+        && data.title == existing().title
+        && data.message == existing().message
+        && data.status == existing().status
+        && data.createdAt == existing().createdAt
+        && data.read is bool;
+    }
+
+    function isValidEmailEventType(t) {
+      return t in [
+        'complaint_submitted',
+        'officer_assigned',
+        'officer_reassigned',
+        'citizen_assigned',
+        'citizen_in_progress',
+        'citizen_resolved',
+        'admin_test'
+      ];
+    }
+
+    function isValidEmailDeliveryStatus(s) {
+      return s in ['sent', 'failed', 'requires_configuration', 'skipped_duplicate'];
+    }
+
+    function isValidEmailLogCreate(data, logId) {
+      return data.keys().hasAll([
+          'id', 'idempotencyKey', 'complaintId', 'eventType',
+          'recipientEmail', 'recipientRole', 'subject', 'provider',
+          'deliveryStatus', 'triggeredByUid', 'timestamp', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'idempotencyKey', 'complaintId', 'eventType',
+          'recipientEmail', 'recipientRole', 'recipientUid', 'recipientName',
+          'subject', 'provider', 'deliveryStatus', 'failureReason',
+          'messageId', 'trackingUrl', 'triggeredByUid', 'attemptCount',
+          'timestamp', 'updatedAt'
+        ])
+        && data.id == logId
+        && data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128
+        && isValidId(data.complaintId)
+        && isValidEmailEventType(data.eventType)
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 128
+        && data.recipientRole in ['admin', 'officer', 'citizen']
+        && (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128))
+        && (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 128))
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.provider in ['smtp', 'resend', 'unconfigured']
+        && isValidEmailDeliveryStatus(data.deliveryStatus)
+        && (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 1000))
+        && (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 256))
+        && (!('trackingUrl' in data) || (data.trackingUrl is string && data.trackingUrl.size() <= 512))
+        && data.triggeredByUid == request.auth.uid
+        && (!('attemptCount' in data) || (data.attemptCount is number && data.attemptCount >= 1 && data.attemptCount <= 100))
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidEmailLogUpdate(data) {
+      return data.id == existing().id
+        && data.idempotencyKey == existing().idempotencyKey
+        && data.complaintId == existing().complaintId
+        && data.eventType == existing().eventType
+        && data.recipientRole == existing().recipientRole
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 128
+        && (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 128))
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.provider in ['smtp', 'resend', 'unconfigured']
+        && isValidEmailDeliveryStatus(data.deliveryStatus)
+        && (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 1000))
+        && (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 256))
+        && (!('trackingUrl' in data) || (data.trackingUrl is string && data.trackingUrl.size() <= 512))
+        && (!('attemptCount' in data) || (data.attemptCount is number && data.attemptCount >= 1 && data.attemptCount <= 100))
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidRagCategory(cat) {
+      return cat in [
+        'ghmc_sla',
+        'water_supply',
+        'electricity_streetlights',
+        'sanitation_drainage',
+        'citizen_portal_guide',
+        'municipal_policy'
+      ];
+    }
+
+    function isValidRagDocumentCreate(data, docId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'department', 'source',
+          'active', 'chunkCount', 'characterCount', 'embeddingModel',
+          'uploadedBy', 'uploadedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'department', 'source', 'summary',
+          'active', 'chunkCount', 'characterCount', 'embeddingModel',
+          'uploadedBy', 'uploadedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id == docId
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && isValidRagCategory(data.category)
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 150
+        && data.source is string && data.source.size() >= 2 && data.source.size() <= 200
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500))
+        && data.active is bool
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 200
+        && data.characterCount is number && data.characterCount >= 10 && data.characterCount <= 200000
+        && data.embeddingModel is string && data.embeddingModel.size() >= 3 && data.embeddingModel.size() <= 64
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128
+        && data.uploadedByUid == request.auth.uid
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidRagDocumentUpdate(data) {
+      return data.id == existing().id
+        && data.createdAt == existing().createdAt
+        && data.uploadedByUid == existing().uploadedByUid
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && isValidRagCategory(data.category)
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 150
+        && data.source is string && data.source.size() >= 2 && data.source.size() <= 200
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 500))
+        && data.active is bool
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 200
+        && data.characterCount is number && data.characterCount >= 10 && data.characterCount <= 200000
+        && data.embeddingModel is string && data.embeddingModel.size() >= 3 && data.embeddingModel.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidRagChunkCreate(data, chunkId) {
+      return data.keys().hasAll([
+          'id', 'documentId', 'documentTitle', 'category', 'department',
+          'source', 'chunkIndex', 'content', 'embedding', 'embeddingModel',
+          'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'documentId', 'documentTitle', 'category', 'department',
+          'source', 'chunkIndex', 'content', 'embedding', 'embeddingModel',
+          'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id == chunkId
+        && isValidId(data.documentId)
+        && data.documentTitle is string && data.documentTitle.size() >= 3 && data.documentTitle.size() <= 200
+        && isValidRagCategory(data.category)
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 150
+        && data.source is string && data.source.size() >= 2 && data.source.size() <= 200
+        && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 200
+        && data.content is string && data.content.size() >= 10 && data.content.size() <= 4000
+        && data.embedding is list && data.embedding.size() >= 64 && data.embedding.size() <= 3072 && data.embedding[0] is number
+        && data.embeddingModel is string && data.embeddingModel.size() >= 3 && data.embeddingModel.size() <= 64
+        && data.active is bool
+        && data.createdByUid == request.auth.uid
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidRagChunkUpdate(data) {
+      return data.id == existing().id
+        && data.documentId == existing().documentId
+        && data.createdAt == existing().createdAt
+        && data.createdByUid == existing().createdByUid
+        && data.documentTitle is string && data.documentTitle.size() >= 3 && data.documentTitle.size() <= 200
+        && isValidRagCategory(data.category)
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 150
+        && data.source is string && data.source.size() >= 2 && data.source.size() <= 200
+        && data.content is string && data.content.size() >= 10 && data.content.size() <= 4000
+        && data.embedding is list && data.embedding.size() >= 64 && data.embedding.size() <= 3072 && data.embedding[0] is number
+        && data.embeddingModel is string && data.embeddingModel.size() >= 3 && data.embeddingModel.size() <= 64
+        && data.active is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidRagSettings(data, settingId) {
+      return data.keys().hasAll([
+          'id', 'minSimilarityThreshold', 'topK', 'calibratedBy', 'calibratedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'minSimilarityThreshold', 'topK', 'minRelevantScore',
+          'maxIrrelevantScore', 'sampleCount', 'calibratedBy', 'calibratedAt', 'updatedAt'
+        ])
+        && data.id == settingId
+        && data.minSimilarityThreshold is number && data.minSimilarityThreshold >= 0.1 && data.minSimilarityThreshold <= 0.95
+        && data.topK is number && data.topK >= 1 && data.topK <= 10
+        && (!('minRelevantScore' in data) || (data.minRelevantScore is number && data.minRelevantScore >= -1 && data.minRelevantScore <= 1))
+        && (!('maxIrrelevantScore' in data) || (data.maxIrrelevantScore is number && data.maxIrrelevantScore >= -1 && data.maxIrrelevantScore <= 1))
+        && (!('sampleCount' in data) || (data.sampleCount is number && data.sampleCount >= 0 && data.sampleCount <= 500))
+        && data.calibratedBy is string && data.calibratedBy.size() >= 1 && data.calibratedBy.size() <= 128
+        && data.calibratedAt is string && data.calibratedAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // ---------------------------------------------------------
+    // 2. Users Collection
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserCreate(incoming(), userId);
+      allow update: if isValidId(userId) && isValidUserUpdate(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'wardZone', 'avatarUrl']))
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ---------------------------------------------------------
+    // 3. Admins Registry (Strictly immutable from client SDKs)
+    // ---------------------------------------------------------
+    match /admins/{adminId} {
+      // Allow signed-in user to read only their own admin record to determine portal access
+      allow get: if isOwner(adminId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 3b. Municipal Department Field Officers Directory (Admin-managed)
+    // ---------------------------------------------------------
+    match /officers/{officerId} {
+      // Officers can read only their own /officers/{uid} record; only admins can list or manage staff
+      allow get: if isAdmin() || isOwner(officerId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(officerId) && isValidOfficerCreate(incoming(), officerId);
+      allow update: if isAdmin() && isValidId(officerId) && isValidOfficerUpdate(incoming());
+      allow delete: if isAdmin() && isValidId(officerId);
+    }
+
+    // ---------------------------------------------------------
+    // 4. Complaints Collection
+    // ---------------------------------------------------------
+    match /complaints/{complaintId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && existing().citizenId == request.auth.uid)
+        || (isOfficer() && 'assignedOfficer' in existing() && existing().assignedOfficer is map && existing().assignedOfficer.uid == request.auth.uid);
+
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.citizenId == request.auth.uid)
+        || (isOfficer() && 'assignedOfficer' in resource.data && resource.data.assignedOfficer is map && resource.data.assignedOfficer.uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(complaintId)
+        && isValidComplaintCreate(incoming(), complaintId);
+
+      // Update:
+      // 1) Admins can transition status, officer assignment, priority overrides, resolutionDetails & history.
+      // 2) Assigned Officers can update ONLY their own assigned complaints to Assigned / In Progress / Resolved (with mandatory notes on Resolved).
+      // 3) Owners can ONLY edit title/description while status remains 'Submitted'.
+      allow update: if isValidId(complaintId)
+        && isValidComplaintUpdate(incoming())
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'statusHistory', 'assignedOfficer', 'priorityScore', 'priorityOverride', 'resolutionDetails', 'updatedAt'
+          ])) ||
+          (isOfficer()
+            && 'assignedOfficer' in existing()
+            && existing().assignedOfficer is map
+            && existing().assignedOfficer.uid == request.auth.uid
+            && incoming().status in ['Assigned', 'In Progress', 'Resolved']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'resolutionDetails', 'updatedAt'])
+            && (incoming().status != 'Resolved' || (
+              'resolutionDetails' in incoming()
+              && isValidResolutionDetails(incoming().resolutionDetails)
+            ))) ||
+          (isSignedIn()
+            && existing().citizenId == request.auth.uid
+            && existing().status == 'Submitted'
+            && incoming().status == 'Submitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(complaintId);
+
+      // 5. Status History Subcollection
+      match /status_history/{historyId} {
+        allow read: if isAdmin()
+          || (isSignedIn() && get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid)
+          || (isOfficer()
+            && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(complaintId)).data
+            && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer is map
+            && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer.uid == request.auth.uid);
+
+        // Authorized admins and the assigned officer may add official status history transitions.
+        // Citizens may only write the single 'initial' Submitted record for their own complaint.
+        allow create: if isValidId(historyId)
+          && isValidStatusHistory(incoming())
+          && (
+            isAdmin() ||
+            (isOfficer()
+              && incoming().status in ['Assigned', 'In Progress', 'Resolved']
+              && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(complaintId)).data
+              && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer is map
+              && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer.uid == request.auth.uid) ||
+            (isSignedIn()
+              && historyId == 'initial'
+              && incoming().status == 'Submitted'
+              && get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid
+              && get(/databases/$(database)/documents/complaints/$(complaintId)).data.status == 'Submitted')
+          );
+
+        allow update, delete: if isAdmin() && isValidId(historyId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 6. Analytics Events Collection
+    // ---------------------------------------------------------
+    match /analytics_events/{eventId} {
+      allow create: if isValidId(eventId)
+        && incoming().keys().hasAll(['id', 'eventName', 'timestamp'])
+        && incoming().keys().hasOnly([
+          'id', 'eventName', 'timestamp', 'pagePath', 'metadata', 'deviceType', 'isSampleData'
+        ])
+        && incoming().id == eventId
+        && incoming().eventName is string && incoming().eventName.size() <= 64
+        && incoming().timestamp is string && incoming().timestamp.size() <= 64
+        && (!('pagePath' in incoming()) || (incoming().pagePath is string && incoming().pagePath.size() <= 128))
+        && (!('metadata' in incoming()) || incoming().metadata is map)
+        && (!('deviceType' in incoming()) || incoming().deviceType in ['desktop', 'mobile', 'tablet'])
+        && (!('isSampleData' in incoming()) || incoming().isSampleData is bool);
+
+      allow read, update, delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 7. Contact & Feedback Submissions Collection
+    // ---------------------------------------------------------
+    match /contact_submissions/{submissionId} {
+      allow create: if isValidId(submissionId)
+        && incoming().keys().hasAll(['id', 'fullName', 'email', 'subject', 'message', 'status', 'submittedAt'])
+        && incoming().keys().hasOnly(['id', 'fullName', 'email', 'mobile', 'subject', 'message', 'status', 'submittedAt'])
+        && incoming().id == submissionId
+        && incoming().fullName is string && incoming().fullName.size() >= 2 && incoming().fullName.size() <= 100
+        && incoming().email is string && incoming().email.size() <= 128 && incoming().email.matches('^[^@]+@[^@]+\\.[^@]+$')
+        && (!('mobile' in incoming()) || (incoming().mobile is string && incoming().mobile.size() <= 30))
+        && incoming().subject is string && incoming().subject.size() >= 3 && incoming().subject.size() <= 200
+        && incoming().message is string && incoming().message.size() >= 5 && incoming().message.size() <= 3000
+        && incoming().status == 'New'
+        && incoming().submittedAt is string && incoming().submittedAt.size() <= 64;
+
+      allow read, update, delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 8. Non-PII Geospatial Duplicate Index Collection
+    // ---------------------------------------------------------
+    match /complaint_geo_index/{complaintId} {
+      allow get: if isSignedIn() && isValidId(complaintId);
+      allow list: if isSignedIn() && isValidCategory(resource.data.category);
+
+      allow create: if isSignedIn()
+        && isValidId(complaintId)
+        && isValidGeoIndexCreate(incoming(), complaintId)
+        && exists(/databases/$(database)/documents/complaints/$(complaintId))
+        && get(/databases/$(database)/documents/complaints/$(complaintId)).data.citizenId == request.auth.uid;
+
+      allow update: if (isAdmin()
+          || (isOfficer()
+            && exists(/databases/$(database)/documents/complaints/$(complaintId))
+            && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(complaintId)).data
+            && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer is map
+            && get(/databases/$(database)/documents/complaints/$(complaintId)).data.assignedOfficer.uid == request.auth.uid))
+        && isValidId(complaintId)
+        && isValidGeoIndexUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(complaintId);
+    }
+
+    // ---------------------------------------------------------
+    // 9. In-App Complaint Lifecycle Notifications Collection
+    // ---------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().recipientId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.recipientId == request.auth.uid);
+
+      allow create: if isValidId(notificationId)
+        && isValidNotificationCreate(incoming(), notificationId)
+        && exists(/databases/$(database)/documents/complaints/$(incoming().complaintId))
+        && (
+          isAdmin() ||
+          (isOfficer()
+            && incoming().type in ['progress', 'resolution', 'assignment']
+            && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.assignedOfficer is map
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.assignedOfficer.uid == request.auth.uid
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.citizenId == incoming().recipientId) ||
+          (isSignedIn()
+            && incoming().recipientId == request.auth.uid
+            && incoming().type == 'submission'
+            && incoming().status == 'Submitted'
+            && incoming().read == false
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.citizenId == request.auth.uid)
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidNotificationUpdate(incoming())
+        && (
+          isAdmin() ||
+          (existing().recipientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+        );
+
+      allow delete: if isValidId(notificationId)
+        && (isAdmin() || (isSignedIn() && existing().recipientId == request.auth.uid));
+    }
+
+    // ---------------------------------------------------------
+    // 10. Transactional Email Delivery Audit Logs & Idempotency
+    // ---------------------------------------------------------
+    match /email_logs/{logId} {
+      // Zero PII leaks: Only verified admins can list audit logs.
+      // Single-doc get allowed for admins, or for the triggering actor checking idempotency (or non-existent doc probe).
+      allow get: if isValidId(logId) && (
+        isAdmin() ||
+        (isSignedIn() && (resource == null || existing().triggeredByUid == request.auth.uid))
+      );
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidEmailLogCreate(incoming(), logId)
+        && (
+          (isAdmin() && (
+            incoming().eventType == 'admin_test' ||
+            exists(/databases/$(database)/documents/complaints/$(incoming().complaintId))
+          )) ||
+          (isOfficer()
+            && incoming().eventType in ['citizen_assigned', 'citizen_in_progress', 'citizen_resolved']
+            && exists(/databases/$(database)/documents/complaints/$(incoming().complaintId))
+            && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.assignedOfficer is map
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.assignedOfficer.uid == request.auth.uid) ||
+          (incoming().eventType == 'complaint_submitted'
+            && incoming().recipientRole == 'admin'
+            && exists(/databases/$(database)/documents/complaints/$(incoming().complaintId))
+            && get(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.citizenId == request.auth.uid)
+        );
+
+      // Terminal State Lock: once deliveryStatus == 'sent', no retry can overwrite or duplicate it.
+      allow update: if isSignedIn()
+        && isValidId(logId)
+        && existing().deliveryStatus != 'sent'
+        && isValidEmailLogUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'deliveryStatus', 'failureReason', 'messageId', 'provider',
+          'timestamp', 'updatedAt', 'attemptCount', 'subject',
+          'trackingUrl', 'recipientEmail', 'recipientName'
+        ])
+        && (
+          isAdmin() ||
+          (isOfficer()
+            && existing().eventType in ['citizen_assigned', 'citizen_in_progress', 'citizen_resolved']
+            && exists(/databases/$(database)/documents/complaints/$(existing().complaintId))
+            && 'assignedOfficer' in get(/databases/$(database)/documents/complaints/$(existing().complaintId)).data
+            && get(/databases/$(database)/documents/complaints/$(existing().complaintId)).data.assignedOfficer is map
+            && get(/databases/$(database)/documents/complaints/$(existing().complaintId)).data.assignedOfficer.uid == request.auth.uid) ||
+          (existing().eventType == 'complaint_submitted'
+            && existing().triggeredByUid == request.auth.uid)
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 11. Public Non-PII Civic RAG Knowledge Base (Option B)
+    //     Read: Public active civic docs/chunks | Write: Verified Admin Only
+    // ---------------------------------------------------------
+    match /rag_documents/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isSignedIn() && existing().active == true));
+      allow list: if isAdmin()
+        || (isSignedIn() && resource.data.uploadedByUid == request.auth.uid)
+        || (isSignedIn() && resource.data.active == true);
+      allow create: if isAdmin() && isValidId(docId) && isValidRagDocumentCreate(incoming(), docId);
+      allow update: if isAdmin()
+        && isValidId(docId)
+        && isValidRagDocumentUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'department', 'source', 'summary',
+          'active', 'chunkCount', 'characterCount', 'embeddingModel', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /rag_chunks/{chunkId} {
+      allow get: if isValidId(chunkId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin() && isValidId(chunkId) && isValidRagChunkCreate(incoming(), chunkId);
+      allow update: if isAdmin()
+        && isValidId(chunkId)
+        && isValidRagChunkUpdate(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'documentTitle', 'category', 'department', 'source',
+          'active', 'content', 'embedding', 'embeddingModel', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(chunkId);
+    }
+
+    match /rag_settings/{settingId} {
+      allow get: if isValidId(settingId) && (isAdmin() || settingId == 'default');
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) && isValidRagSettings(incoming(), settingId);
+      allow update: if isAdmin() && isValidId(settingId) && isValidRagSettings(incoming(), settingId);
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+  }
+}

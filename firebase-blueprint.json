@@ -1,0 +1,397 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered citizen or municipal administrator user profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["citizen", "officer", "admin"] },
+        "wardZone": { "type": "string", "maxLength": 128 },
+        "department": { "type": "string", "maxLength": 128 },
+        "designation": { "type": "string", "maxLength": 128 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "name", "email", "role"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized administrative user lookup document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["admin"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Officer": {
+      "title": "Officer",
+      "description": "Verified municipal field officer assigned to a department.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 128 },
+        "emailVerified": { "type": "boolean" },
+        "name": { "type": "string", "maxLength": 100 },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Roads and Engineering",
+            "Sanitation and Solid Waste Management",
+            "Streetlights and Electrical",
+            "Water Supply",
+            "Drainage and Sewerage",
+            "Other Civic Services"
+          ]
+        },
+        "designation": { "type": "string", "maxLength": 128 },
+        "wardZone": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "active": { "type": "boolean" },
+        "registeredBy": { "type": "string", "maxLength": 128 },
+        "registeredByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "emailVerified", "name", "department", "designation", "active", "registeredBy", "createdAt", "updatedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Civic infrastructure grievance reported by a citizen in Hyderabad.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["pothole_roads", "garbage_sanitation", "broken_streetlights", "water_leakage", "blocked_drainage", "other"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "aiSummary": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 1024 },
+        "location": { "type": "object" },
+        "aiAnalysis": { "type": "object" },
+        "priorityScore": { "type": "object" },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Assigned", "In Progress", "Resolved"] },
+        "statusHistory": { "type": "array" },
+        "citizenId": { "type": "string", "maxLength": 128 },
+        "citizenName": { "type": "string", "maxLength": 128 },
+        "citizenEmail": { "type": "string", "maxLength": 128 },
+        "assignedOfficer": { "type": "object" },
+        "resolutionDetails": { "type": "object" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "isSampleData": { "type": "boolean" }
+      },
+      "required": ["id", "title", "category", "citizenId", "status", "location"]
+    },
+    "StatusHistory": {
+      "title": "StatusHistory",
+      "description": "Audit trail entry for complaint lifecycle state transitions and assignments.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Assigned", "In Progress", "Resolved"] },
+        "timestamp": { "type": "string" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "department": { "type": "string", "maxLength": 150 },
+        "assignedOfficerName": { "type": "string", "maxLength": 128 },
+        "actionType": { "type": "string", "enum": ["submission", "status_change", "assignment", "priority_override"] }
+      },
+      "required": ["status", "timestamp", "updatedBy"]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Privacy-sanitized application and website telemetry event for civic usage analytics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "eventName": { "type": "string", "maxLength": 64 },
+        "timestamp": { "type": "string" },
+        "pagePath": { "type": "string", "maxLength": 128 },
+        "metadata": { "type": "object" },
+        "deviceType": { "type": "string", "enum": ["desktop", "mobile", "tablet"] },
+        "isSampleData": { "type": "boolean" }
+      },
+      "required": ["id", "eventName", "timestamp"]
+    },
+    "ContactSubmission": {
+      "title": "ContactSubmission",
+      "description": "Visitor contact and civic feedback submissions stored securely in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 128 },
+        "mobile": { "type": "string", "maxLength": 30 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["New", "In Review", "Addressed"] },
+        "submittedAt": { "type": "string" }
+      },
+      "required": ["id", "fullName", "email", "subject", "message", "status", "submittedAt"]
+    },
+    "ComplaintGeoIndex": {
+      "title": "ComplaintGeoIndex",
+      "description": "Privacy-safe geospatial index of complaints for proximity duplicate detection and hotspot prioritization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["pothole_roads", "garbage_sanitation", "broken_streetlights", "water_leakage", "blocked_drainage", "other"] },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Assigned", "In Progress", "Resolved"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "address": { "type": "string", "maxLength": 300 },
+        "wardZone": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title", "category", "status", "lat", "lng", "address", "wardZone", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time in-app lifecycle notification for complaint submission, verification, assignment, progress, and resolution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "complaintId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["submission", "verification", "assignment", "progress", "resolution"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "Assigned", "In Progress", "Resolved"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "recipientId", "complaintId", "type", "title", "message", "status", "read", "createdAt"]
+    },
+    "EmailDeliveryLog": {
+      "title": "EmailDeliveryLog",
+      "description": "Audit record and idempotency lock for backend transactional email notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "complaintId": { "type": "string", "maxLength": 128 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "complaint_submitted",
+            "officer_assigned",
+            "officer_reassigned",
+            "citizen_assigned",
+            "citizen_in_progress",
+            "citizen_resolved",
+            "admin_test"
+          ]
+        },
+        "recipientEmail": { "type": "string", "format": "email", "maxLength": 128 },
+        "recipientRole": { "type": "string", "enum": ["admin", "officer", "citizen"] },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "recipientName": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "provider": { "type": "string", "enum": ["smtp", "resend", "unconfigured"] },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": ["sent", "failed", "requires_configuration", "skipped_duplicate"]
+        },
+        "failureReason": { "type": "string", "maxLength": 1000 },
+        "messageId": { "type": "string", "maxLength": 256 },
+        "trackingUrl": { "type": "string", "maxLength": 512 },
+        "triggeredByUid": { "type": "string", "maxLength": 128 },
+        "attemptCount": { "type": "number" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "idempotencyKey",
+        "complaintId",
+        "eventType",
+        "recipientEmail",
+        "recipientRole",
+        "subject",
+        "provider",
+        "deliveryStatus",
+        "triggeredByUid",
+        "timestamp",
+        "updatedAt"
+      ]
+    },
+    "RagDocument": {
+      "title": "RagDocument",
+      "description": "Verified non-PII municipal policy, SLA, or UrbanEye AI guide document indexed for RAG retrieval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "ghmc_sla",
+            "water_supply",
+            "electricity_streetlights",
+            "sanitation_drainage",
+            "citizen_portal_guide",
+            "municipal_policy"
+          ]
+        },
+        "department": { "type": "string", "maxLength": 150 },
+        "source": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "chunkCount": { "type": "number" },
+        "characterCount": { "type": "number" },
+        "embeddingModel": { "type": "string", "maxLength": 64 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "department",
+        "source",
+        "active",
+        "chunkCount",
+        "characterCount",
+        "embeddingModel",
+        "uploadedBy",
+        "uploadedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RagChunk": {
+      "title": "RagChunk",
+      "description": "Embedded text chunk from an official non-PII municipal knowledge document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "documentTitle": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "ghmc_sla",
+            "water_supply",
+            "electricity_streetlights",
+            "sanitation_drainage",
+            "citizen_portal_guide",
+            "municipal_policy"
+          ]
+        },
+        "department": { "type": "string", "maxLength": 150 },
+        "source": { "type": "string", "maxLength": 200 },
+        "chunkIndex": { "type": "number" },
+        "content": { "type": "string", "maxLength": 4000 },
+        "embedding": { "type": "array" },
+        "embeddingModel": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "documentId",
+        "documentTitle",
+        "category",
+        "department",
+        "source",
+        "chunkIndex",
+        "content",
+        "embedding",
+        "embeddingModel",
+        "active",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RagCalibrationSettings": {
+      "title": "RagCalibrationSettings",
+      "description": "Calibrated vector similarity threshold and retrieval configuration for strict RAG.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "minSimilarityThreshold": { "type": "number" },
+        "topK": { "type": "number" },
+        "minRelevantScore": { "type": "number" },
+        "maxIrrelevantScore": { "type": "number" },
+        "sampleCount": { "type": "number" },
+        "calibratedBy": { "type": "string", "maxLength": 128 },
+        "calibratedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": [
+        "id",
+        "minSimilarityThreshold",
+        "topK",
+        "calibratedBy",
+        "calibratedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles indexed by authentication UID."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized municipal administrator records."
+    },
+    "/officers/{officerId}": {
+      "schema": { "$ref": "#/entities/Officer" },
+      "description": "Authorized municipal department field officer directory indexed by UID."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Public infrastructure complaints and grievances."
+    },
+    "/complaints/{complaintId}/status_history/{historyId}": {
+      "schema": { "$ref": "#/entities/StatusHistory" },
+      "description": "Audit trail log entries for complaint status transitions."
+    },
+    "/analytics_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Anonymized, privacy-safe application interaction events."
+    },
+    "/contact_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ContactSubmission" },
+      "description": "Citizen enquiries and feedback submissions with admin-only read access."
+    },
+    "/complaint_geo_index/{complaintId}": {
+      "schema": { "$ref": "#/entities/ComplaintGeoIndex" },
+      "description": "Non-PII geospatial index used by verified citizens for nearby duplicate complaint detection and prioritization."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app complaint lifecycle notifications scoped strictly to their recipient citizen, officer, or administrators."
+    },
+    "/email_logs/{logId}": {
+      "schema": { "$ref": "#/entities/EmailDeliveryLog" },
+      "description": "Transactional email delivery audit logs and idempotency keys readable only by administrators."
+    },
+    "/rag_documents/{docId}": {
+      "schema": { "$ref": "#/entities/RagDocument" },
+      "description": "Non-PII official municipal policy and UrbanEye AI guide documents managed by administrators."
+    },
+    "/rag_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RagChunk" },
+      "description": "Publicly readable non-PII text chunks and Gemini embeddings managed strictly by administrators."
+    },
+    "/rag_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/RagCalibrationSettings" },
+      "description": "Calibrated RAG similarity threshold configuration managed by administrators."
+    }
+  }
+}

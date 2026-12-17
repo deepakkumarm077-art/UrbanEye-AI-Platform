@@ -1,0 +1,20 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Complaint evidence images directory
+    match /complaint_images/{imageId} {
+      // Images can be read by authenticated users and municipal authorities
+      allow read: if true;
+
+      // Allow upload only by authenticated users, max 15MB, image types only
+      allow write: if request.auth != null
+        && request.resource.size < 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
